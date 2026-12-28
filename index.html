@@ -25,16 +25,35 @@ canvas{width:100%;height:100%;display:block;border-radius:12px}
 // World: dist = distance along tunnel. Lateral coords in tunnel units, radius ~10.
 const cv=document.getElementById('c'),x=cv.getContext('2d'),W=540,H=960;
 const ZS=28;                 // dist units per world z unit
-const R=10;                  // tunnel radius
+const R=16;                  // tunnel radius (route much wider; player is tiny vs tunnel)
+const PLAYER_R=0.55;         // player radius: diameter 1.1 vs tunnel diameter ~32 (3.4%)
 let S;
-function centerX(d){return Math.sin(d*0.0011)*5.5+Math.sin(d*0.00037)*3;}
-function centerY(d){return Math.cos(d*0.0009)*3.2;}
-function radiusAt(d){return R+Math.sin(d*0.0016)*1.6+Math.sin(d*0.0043)*0.7;}
-function reset(){S={mode:'menu',t:0,dist:0,total:7800,px:0,py:-1.5,tx:0,ty:-1.5,speed:0,stam:100,boost:false,
-hp:3,inv:0,enemies:[],rivals:[],parts:[],streaks:[],spawn:0,shake:0,rank:200,shell:0,msg:'',msgT:0,zone:-1,fov:0,pit:'',pitT:0,said:{},overtakes:0,topSpeed:0,board:null,best:+(localStorage.getItem('selBest')||0)};
-for(let i=0;i<14;i++)S.rivals.push({d:Math.random()*900-300,ox:(Math.random()-.5)*13,oy:(Math.random()-.5)*11,
-ph:Math.random()*9,sp:.86+Math.random()*.19,hue:180+Math.random()*140,wasAhead:false});
-for(let i=0;i<70;i++)S.streaks.push({a:Math.random()*6.283,r:2+Math.random()*7.5,z:Math.random()*55});}
+// narrow chokepoints: [dist, squeeze amount, width]
+const NARROW=[[2600,5.5,420],[5200,6.5,380],[8100,5,460],[10800,7,360],[13400,6,420],[15300,5.5,380]];
+// current zones: [start,end,forward force (+push/-against), lateral push]
+const CURRENTS=[[4300,6900,-125,0],[7000,7900,55,26],[9200,10400,-95,-34],[11600,12600,70,-28],[14000,15000,-110,30]];
+// vortex zones, mucus (sticky) zones, dark zones, branch dividers
+const VORTEX=[[3400,4100],[9800,10600],[14500,15200]];
+const MUCUS=[[1800,2500],[7600,8400],[12100,12900]];
+const DARK=[[5800,6600],[11200,12000]];
+const BRANCH=[4600,8900,12800]; // divider plane: pass left OR right opening
+function centerX(d){return Math.sin(d*0.00075)*8.5+Math.sin(d*0.00026)*4.5;}
+function centerY(d){return Math.cos(d*0.00062)*5.2+Math.sin(d*0.00021)*2;}
+function radiusAt(d){let r=R+Math.sin(d*0.0011)*2.6+Math.sin(d*0.0031)*1.1;
+for(const[n,s,w]of NARROW){const q=(d-n)/w;r-=s*Math.exp(-q*q);}
+return Math.max(8.5,r);}
+function inZones(zs,d){return zs.some(z=>d>=z[0]&&d<=z[1]);}
+function reset(){S={mode:'menu',t:0,dist:0,total:16800,px:0,py:-2,tx:0,ty:-2,speed:0,stam:100,boost:false,
+hp:3,inv:0,enemies:[],rivals:[],hazards:[],parts:[],streaks:[],spawn:0,shake:0,rank:200,shell:0,msg:'',msgT:0,zone:-1,fov:0,pit:'',pitT:0,said:{},overtakes:0,topSpeed:0,board:null,best:+(localStorage.getItem('selBest')||0),cond:''};
+for(let i=0;i<36;i++)S.rivals.push({d:Math.random()*2600-500,ox:(Math.random()-.5)*24,oy:(Math.random()-.5)*20,
+ph:Math.random()*9,sp:.84+Math.random()*.22,hue:180+Math.random()*140,wasAhead:false});
+// static hazards along the whole route: bubbles, dead-cell debris, mucus blobs
+for(let d=900;d<16200;d+=260+Math.random()*340){
+const kind=Math.random()<.42?'bubble':Math.random()<.72?'debris':'mucus';
+S.hazards.push({d,kind,ox:(Math.random()-.5)*22,oy:(Math.random()-.5)*18,
+r:kind==='bubble'?1.6+Math.random()*1.6:kind==='debris'?1.3+Math.random()*1.4:2.6+Math.random()*2.2,
+ph:Math.random()*9,hit:false});}
+for(let i=0;i<110;i++)S.streaks.push({a:Math.random()*6.283,r:2+Math.random()*13,z:Math.random()*62});}
 reset();
 let AC=null,snd=true;
 function beep(f,d=.12,type='sine',v=.12){if(!snd)return;try{AC=AC||new(window.AudioContext||webkitAudioContext)();
@@ -50,8 +69,8 @@ cv.addEventListener('pointerdown',e=>{const[a,b]=pos(e);
 if(S.mode==='menu'){S.mode='play';beep(660,.2,'triangle',.15);return;}
 if(S.mode==='win'){reset();S.mode='play';return;}
 drag=true;setTarget(a,b);});
-function setTarget(a,b){S.tx=Math.max(-7.2,Math.min(7.2,(a/W-.5)*17));
-S.ty=Math.max(-6.5,Math.min(6.5,(0.52-b/H)*15));}
+function setTarget(a,b){S.tx=Math.max(-12.5,Math.min(12.5,(a/W-.5)*29));
+S.ty=Math.max(-11,Math.min(11,(0.52-b/H)*25));}
 cv.addEventListener('pointermove',e=>{if(drag){const[a,b]=pos(e);setTarget(a,b);}});
 addEventListener('pointerup',()=>drag=false);
 const bb=document.getElementById('boost');
@@ -64,7 +83,7 @@ function joyMove(e){const r=joy.getBoundingClientRect(),cx=r.left+r.width/2,cy=r
 let dx=(e.clientX-cx)/(r.width/2),dy=(e.clientY-cy)/(r.height/2);
 const m=Math.hypot(dx,dy);if(m>1){dx/=m;dy/=m;}
 stick.style.transform=`translate(${dx*40}px,${dy*40}px)`;
-S.tx=dx*7.2;S.ty=-dy*6.5;}
+S.tx=dx*12.5;S.ty=-dy*11;}
 joy.addEventListener('pointerdown',e=>{e.preventDefault();joyId=e.pointerId;joy.setPointerCapture(joyId);
 if(S.mode==='menu')S.mode='play';joyMove(e);});
 joy.addEventListener('pointermove',e=>{if(e.pointerId===joyId)joyMove(e);});
@@ -76,8 +95,8 @@ ham.addEventListener('pointerup',()=>S.boost=false);
 document.addEventListener('touchmove',e=>e.preventDefault(),{passive:false});
 document.addEventListener('gesturestart',e=>e.preventDefault());
 addEventListener('keydown',e=>{if((e.key==='r'||e.key==='R')&&S.mode==='win'){reset();S.mode='play';}if(e.code==='Space'){S.boost=true;if(S.mode==='menu')S.mode='play';}
-if(e.key==='ArrowLeft')S.tx=Math.max(-7.2,S.tx-1.6);if(e.key==='ArrowRight')S.tx=Math.min(7.2,S.tx+1.6);
-if(e.key==='ArrowUp')S.ty=Math.min(6.5,S.ty+1.4);if(e.key==='ArrowDown')S.ty=Math.max(-6.5,S.ty-1.4);});
+if(e.key==='ArrowLeft')S.tx=Math.max(-12.5,S.tx-2.4);if(e.key==='ArrowRight')S.tx=Math.min(12.5,S.tx+2.4);
+if(e.key==='ArrowUp')S.ty=Math.min(11,S.ty+2.1);if(e.key==='ArrowDown')S.ty=Math.max(-11,S.ty-2.1);});
 addEventListener('keyup',e=>{if(e.code==='Space')S.boost=false;});
 
 // ---- 3D projection ----
@@ -85,7 +104,7 @@ function cam(){return{x:centerX(S.dist)+S.px*.45,y:centerY(S.dist)+S.py*.45+2.4}
 function proj(wx,wy,z){ // z = world units ahead of camera (>0.4)
 const c=cam(),f=(760+S.fov*260)/Math.max(.4,z);
 return[W/2+(wx-c.x)*f,H*.47-(wy-c.y)*f,f];}
-function fog(z){return Math.max(0,Math.min(1,1-z/58));} // 1 near, 0 far
+function fog(z){return Math.max(0,Math.min(1,1-z/68));} // 1 near, 0 far
 
 let last=performance.now();
 function frame(now){requestAnimationFrame(frame);let dt=Math.min(.033,(now-last)/1000);last=now;
@@ -93,12 +112,12 @@ if(S.mode==='play')update(dt);else{S.t+=dt;S.dist=(S.dist+26*dt)%3000;} // menu:
 draw();}
 requestAnimationFrame(frame);
 
-const GATES=[];for(let d=4700;d<6400;d+=340)GATES.push(d);
-function gateOpen(d){return 3.4+Math.abs(Math.sin(S.t*1.7+d))*4.4;} // inner radius 3.4..7.8
+const GATES=[];for(let d=9000;d<12900;d+=390)GATES.push(d);
+function gateOpen(d){return 4.6+Math.abs(Math.sin(S.t*1.7+d))*6.4;} // inner radius 4.6..11
 function say(t){S.pit=t;S.pitT=3.2;}
 function update(dt){S.t+=dt;S.inv=Math.max(0,S.inv-dt);S.msgT-=dt;
 const prog=S.dist/S.total;
-const nz=prog<.32?0:prog<.58?1:prog<.82?2:3;
+const nz=prog<.26?0:prog<.52?1:prog<.78?2:3;
 if(nz!==S.zone){S.zone=nz;
 const ZN=['THE CAVITY|WHITE CELLS. KEEP AWAY','THE TUBE|CURRENT AGAINST YOU. HUG THE WALL','THE GATES|OPENING AND CLOSING. TIME IT','THE EGG|ALMOST THERE'];
 S.msg=ZN[nz];S.msgT=2.6;
@@ -106,14 +125,22 @@ say(nz===0?'Into the cavity. White cells ahead. They do not like you.':
 nz===1?'The tube. Current against you. Hug the wall.':
 nz===2?'The gates are opening and closing. Time it.':'Contact. No further action.');}
 S.pitT-=dt;
-let base=142+prog*58,cur=0;
-if(S.zone===1){const rr0=Math.hypot(S.px,S.py)/Math.max(1,radiusAt(S.dist)-2.6);
-cur=125*(1-Math.min(1,rr0)*.78);} // strong center, weak near wall
+let base=118+prog*42,cur=0,latPush=0;
+for(const[a,b,f,lat]of CURRENTS)if(S.dist>=a&&S.dist<=b){
+const rr0=Math.hypot(S.px,S.py)/Math.max(1,radiusAt(S.dist)-1.2);
+cur-=f*(1-Math.min(1,rr0)*.75);latPush=lat;} // hug wall = weaker current
+const inMucus=inZones(MUCUS,S.dist),inVortex=inZones(VORTEX,S.dist),inDark=inZones(DARK,S.dist);
+S.cond=inVortex?'🌀 PUSARAN!':inMucus?'🟢 LENDIR LENGKET':inDark?'🌑 ZONA GELAP':
+latPush?'🌊 ARUS MENYAMPING':cur>40?'🌊 ARUS MELAWAN':cur<-30?'🌊 ARUS MENDORONG':'';
 let boosting=S.boost&&S.stam>0;
-if(boosting){S.stam=Math.max(0,S.stam-dt*34);if(Math.random()<dt*8)beep(300+S.stam*4,.06,'sawtooth',.03);}
-else S.stam=Math.min(100,S.stam+dt*17);
+if(boosting){S.stam=Math.max(0,S.stam-dt*30);if(Math.random()<dt*8)beep(300+S.stam*4,.06,'sawtooth',.03);}
+else S.stam=Math.min(100,S.stam+dt*18);
 S.fov+=(((boosting)?1:0)-S.fov)*Math.min(1,dt*5);
-S.speed=base+(boosting?190:0)-cur;S.topSpeed=Math.max(S.topSpeed,Math.round(S.speed*1.08));
+S.speed=(base+(boosting?170:0)-cur)*(inMucus?.52:1);
+S.topSpeed=Math.max(S.topSpeed,Math.round(S.speed*1.08));
+if(latPush)S.tx=Math.max(-12.5,Math.min(12.5,S.tx+latPush*dt*.55));
+if(inVortex){const a=dt*2.6,ca=Math.cos(a),sa=Math.sin(a);
+const nx=S.px*ca-S.py*sa,ny=S.px*sa+S.py*ca;S.px=nx;S.py=ny;S.shake=Math.max(S.shake,2);}
 const prevDist=S.dist;
 if(prog>=1){ // shell phase
 if(!S.said.shell){S.said.shell=1;say('You are on the shell. Push. Push!');S.msg='ON THE SHELL';S.msgT=2.4;}
@@ -130,35 +157,47 @@ S.board=names.slice(0,5).map((n,i)=>({n:n+(1000+Math.floor(Math.random()*9000)),
 }else S.dist=Math.min(S.total,S.dist+S.speed*dt);
 // swim toward drag target, clamp inside tunnel cross-section
 S.px+=(S.tx-S.px)*Math.min(1,dt*7);S.py+=(S.ty-S.py)*Math.min(1,dt*7);
-const rr=Math.hypot(S.px,S.py),maxR=radiusAt(S.dist)-2.6;
+const rr=Math.hypot(S.px,S.py),maxR=radiusAt(S.dist)-1.2;
 if(rr>maxR){S.px*=maxR/rr;S.py*=maxR/rr;}
 // gates: crossing a gate plane outside its opening = squeezed
 if(S.zone===2)for(const gd of GATES){if(prevDist<gd&&S.dist>=gd){
 if(Math.hypot(S.px,S.py)>gateOpen(gd)-.6&&S.inv<=0){S.dist=Math.max(0,gd-320);S.inv=1.1;S.shake=8;
 S.msg='KEJEPIT GERBANG!';S.msgT=1.5;beep(200,.2,'square',.12);}
 else if(S.inv<=0){S.msg='LOLOS GERBANG!';S.msgT=.9;beep(880,.09,'triangle',.07);}}}
+// branch dividers: centre wall, pass through left or right opening
+for(const bd of BRANCH){if(prevDist<bd&&S.dist>=bd&&Math.abs(S.px)<2.2&&S.inv<=0){
+S.dist=Math.max(0,bd-380);S.inv=1.1;S.shake=8;S.msg='NABRAK PEMBATAS! PILIH KIRI/KANAN';S.msgT=1.6;beep(200,.2,'square',.12);}}
+// static hazards: bubbles pop+push, debris hurts, mucus blobs drain stamina
+for(const hz of S.hazards){if(hz.hit||Math.abs(hz.d-S.dist)>60)continue;
+if(Math.hypot(hz.ox-S.px,hz.oy-S.py)<hz.r+PLAYER_R){hz.hit=true;
+if(hz.kind==='bubble'){S.shake=5;S.tx+=(S.px<hz.ox?-5:5);S.msg='GELEMBUNG PECAH!';S.msgT=1;beep(990,.12,'sine',.12);}
+else if(hz.kind==='debris'){if(S.inv<=0){S.hp--;S.inv=1.2;S.shake=8;beep(150,.22,'square',.14);
+S.msg=S.hp>0?'NABRAK PUING SEL MATI!':'HAMPIR HABIS!';S.msgT=1.4;
+if(S.hp<=0){S.hp=3;S.dist=Math.max(0,S.dist-500);S.msg='TERLEMPAR MUNDUR!';S.msgT=2;}}}
+else{S.stam=Math.max(0,S.stam-30);S.msg='KENA LENDIR!';S.msgT=1.2;beep(240,.18,'sawtooth',.08);}}}
 // rivals & rank
 let ahead=0;
 for(const r of S.rivals){if(prog<1)r.d+=(S.speed*r.sp+(r.d<S.dist?8:-10))*dt;r.ph+=dt*9;
 if(r.d>S.dist){ahead++;r.wasAhead=true;}else if(r.wasAhead){r.wasAhead=false;S.overtakes++;}}
-S.rank=Math.max(1,Math.round(1+ahead*13*(1-prog*.97)));
+S.rank=Math.max(1,Math.round(1+ahead*5.5*(1-prog*.97)));
 if(S.rank<=50&&!S.said.t50){S.said.t50=1;say('Top fifty. Keep it tidy.');}
 if(prog>=.5&&!S.said.half){S.said.half=1;say('Halfway. Most of them are already dead.');}
 if(S.rank<=10&&!S.said.t10){S.said.t10=1;say('Top ten. Top ten.');}
 if(prog>=.9&&S.rank<=10&&!S.said.lead){S.said.lead=1;say('You are leading. Do not think about it.');}
 // white blood cells swim toward you
 S.spawn-=dt;
-if(S.spawn<=0&&prog<.92){S.spawn=Math.max(.55,1.5-prog);
-S.enemies.push({d:S.dist+1350,ox:(Math.random()-.5)*12,oy:(Math.random()-.5)*10,r:2.1+Math.random()*1.1,ph:Math.random()*9});}
-for(const e of S.enemies){e.d-=46*dt;e.ox+=Math.sin(S.t*2+e.ph)*1.1*dt;e.oy+=Math.cos(S.t*1.7+e.ph)*.9*dt;
-if(Math.abs(e.d-S.dist)<55&&Math.hypot(e.ox-S.px,e.oy-S.py)<e.r+1.5&&S.inv<=0){
+if(S.spawn<=0&&prog<.94){S.spawn=Math.max(.34,.95-prog*.6);
+const n=prog>.45&&Math.random()<.55?2:1;
+for(let i=0;i<n;i++)S.enemies.push({d:S.dist+1500+Math.random()*500,ox:(Math.random()-.5)*23,oy:(Math.random()-.5)*19,r:1.5+Math.random()*.9,ph:Math.random()*9});}
+for(const e of S.enemies){e.d-=52*dt;e.ox+=Math.sin(S.t*2+e.ph)*1.6*dt;e.oy+=Math.cos(S.t*1.7+e.ph)*1.3*dt;
+if(Math.abs(e.d-S.dist)<55&&Math.hypot(e.ox-S.px,e.oy-S.py)<e.r+PLAYER_R+.25&&S.inv<=0){
 S.hp--;S.inv=1.4;S.shake=9;S.stam=Math.max(0,S.stam-35);beep(160,.25,'square',.16);
 S.msg=S.hp>0?'KENA SEL DARAH PUTIH!':'HAMPIR HABIS!';S.msgT=1.4;
 if(S.hp<=0){S.hp=3;S.dist=Math.max(0,S.dist-450);S.msg='TERLEMPAR MUNDUR!';S.msgT=2;}}}
 S.enemies=S.enemies.filter(e=>e.d>S.dist-160);
 // fluid streaks rush past camera (faster in current zone / boosting)
 for(const s of S.streaks){s.z-=(S.speed/ZS)*(S.zone===1?1.7:1)*dt*2.2;
-if(s.z<1.2){s.z=52+Math.random()*6;s.a=Math.random()*6.283;s.r=2+Math.random()*7.5;}}
+if(s.z<1.2){s.z=60+Math.random()*6;s.a=Math.random()*6.283;s.r=2+Math.random()*13;}}
 for(const p of S.parts){p.ox+=p.vx*dt;p.oy+=p.vy*dt;p.l-=dt;}
 S.parts=S.parts.filter(p=>p.l>0);
 S.shake=Math.max(0,S.shake-dt*22);
@@ -166,14 +205,14 @@ S.shake=Math.max(0,S.shake-dt*22);
 
 // ---- drawing ----
 function drawTunnel(){
-const SEG=20,STEP=105,N=17; // angular segments, dist step, rings ahead
+const SEG=26,STEP=150,N=19; // angular segments, dist step, rings ahead
 const rings=[];
 for(let i=0;i<=N;i++){const d=S.dist+i*STEP,z=2.2+i*STEP/ZS;
 rings.push({d,z,cx:centerX(d),cy:centerY(d),r:radiusAt(d)});}
 // far glow at tunnel end
 const end=rings[N],[ex,ey]=proj(end.cx,end.cy,end.z);
 const gl=x.createRadialGradient(ex,ey,4,ex,ey,300);
-const nearEgg=S.dist>S.total-1900;
+const nearEgg=S.dist>S.total-2600;
 gl.addColorStop(0,nearEgg?'#fff3d6':'#ffd9c2');gl.addColorStop(.35,nearEgg?'#f7b95588':'#c65b6e66');gl.addColorStop(1,'#00000000');
 x.fillStyle='#2a060d';x.fillRect(0,0,W,H);x.fillStyle=gl;x.fillRect(0,0,W,H);
 for(let i=N-1;i>=0;i--){const a=rings[i],b=rings[i+1],fg=fog(b.z);
@@ -223,7 +262,7 @@ x.strokeStyle='#221100';x.lineWidth=Math.max(2,pr*.07);x.beginPath();
 x.arc(sx,sy+pr*.08,pr*.3,.15*Math.PI,.85*Math.PI);x.stroke();}
 x.restore();
 }
-function wbc3D(e){const z=(e.d-S.dist)/ZS;if(z<1||z>52)return;
+function wbc3D(e){const z=(e.d-S.dist)/ZS;if(z<1||z>62)return;
 const wx=centerX(e.d)+e.ox,wy=centerY(e.d)+e.oy,[sx,sy,f]=proj(wx,wy,z),pr=e.r*f;
 x.save();x.globalAlpha=.35+.65*fog(z);
 // bumpy white sphere
@@ -243,7 +282,7 @@ x.strokeStyle='#111';x.lineWidth=Math.max(2,pr*.06);x.beginPath();
 x.arc(sx,sy+pr*.3,pr*.3,1.15*Math.PI,1.85*Math.PI);x.stroke();}
 x.restore();}
 function drawGates(){if(S.zone!==2&&S.mode==='play')return;
-for(const gd of GATES){const z=(gd-S.dist)/ZS;if(z<2||z>52)continue;
+for(const gd of GATES){const z=(gd-S.dist)/ZS;if(z<2||z>62)continue;
 const[cx,cy,f]=proj(centerX(gd),centerY(gd),z),outer=radiusAt(gd)*f,inner=gateOpen(gd)*f;
 x.save();x.globalAlpha=.3+.7*fog(z);
 x.fillStyle='#6d1024';x.beginPath();x.arc(cx,cy,outer,0,7);x.arc(cx,cy,inner,0,7,true);
@@ -253,9 +292,9 @@ x.beginPath();x.arc(cx,cy,inner,0,7);x.stroke();
 x.strokeStyle='rgba(255,200,210,.5)';x.lineWidth=Math.max(1,26/z);
 x.beginPath();x.arc(cx,cy,outer*.97,0,7);x.stroke();x.restore();}
 }
-function drawEgg(){const eggD=S.total+260,z=(eggD-S.dist)/ZS;
-if(z>58)return;const zz=Math.max(6.5,z);
-const[sx,sy,f]=proj(centerX(eggD),centerY(eggD)+.5,zz),pr=8.6*f;
+function drawEgg(){const eggD=S.total+340,z=(eggD-S.dist)/ZS;
+if(z>66)return;const zz=Math.max(7.5,z);
+const[sx,sy,f]=proj(centerX(eggD),centerY(eggD)+.5,zz),pr=13.5*f;
 // halo
 const halo=x.createRadialGradient(sx,sy,pr*.2,sx,sy,pr*2.1);
 halo.addColorStop(0,'rgba(255,214,140,.85)');halo.addColorStop(1,'rgba(255,180,80,0)');
@@ -279,16 +318,46 @@ x.fillStyle='#fbbf24';x.fillRect(W/2-150,ty+48,300*S.shell/100,22);
 x.font='900 19px system-ui';x.fillStyle='#fff';
 x.strokeText('THROUGH THE SHELL '+Math.floor(S.shell)+'%',W/2,ty+96);
 x.fillText('THROUGH THE SHELL '+Math.floor(S.shell)+'%',W/2,ty+96);}}
+function drawHazards(){
+for(const hz of S.hazards){if(hz.hit)continue;const z=(hz.d-S.dist)/ZS;if(z<1.2||z>62)continue;
+const wx=centerX(hz.d)+hz.ox,wy=centerY(hz.d)+hz.oy,[sx,sy,f]=proj(wx,wy,z),pr=hz.r*f;
+if(pr<2)continue;x.save();x.globalAlpha=.3+.7*fog(z);
+if(hz.kind==='bubble'){const g=x.createRadialGradient(sx-pr*.4,sy-pr*.45,pr*.1,sx,sy,pr);
+g.addColorStop(0,'rgba(255,255,255,.85)');g.addColorStop(.5,'rgba(186,230,253,.22)');g.addColorStop(1,'rgba(125,211,252,.5)');
+x.fillStyle=g;x.beginPath();x.arc(sx,sy,pr,0,7);x.fill();
+x.strokeStyle='rgba(224,242,254,.8)';x.lineWidth=Math.max(1,pr*.05);x.stroke();}
+else if(hz.kind==='debris'){x.fillStyle='#6b7280';x.strokeStyle='#374151';
+x.beginPath();for(let i=0;i<=9;i++){const a=i/9*6.283,r=pr*(1+Math.sin(a*4+hz.ph)*.28);
+const px=sx+Math.cos(a)*r,py=sy+Math.sin(a)*r;i?x.lineTo(px,py):x.moveTo(px,py);}
+x.closePath();x.fill();x.stroke();
+x.fillStyle='#4b5563';x.beginPath();x.arc(sx,sy,pr*.42,0,7);x.fill();}
+else{const g=x.createRadialGradient(sx,sy,pr*.1,sx,sy,pr);
+g.addColorStop(0,'rgba(163,230,53,.75)');g.addColorStop(1,'rgba(77,124,15,.12)');
+x.fillStyle=g;x.beginPath();x.ellipse(sx,sy,pr,pr*.72,Math.sin(hz.ph),0,7);x.fill();}
+x.restore();}
+// branch divider walls with left/right openings
+for(const bd of BRANCH){const z=(bd-S.dist)/ZS;if(z<2||z>62)continue;
+const[cx,cy,f]=proj(centerX(bd),centerY(bd),z),outer=radiusAt(bd)*f,gap=2.2*f;
+x.save();x.globalAlpha=.35+.65*fog(z);x.fillStyle='#7f1d2d';
+x.fillRect(cx-gap,cy-outer,gap*2,outer*2);
+x.strokeStyle='#fda4af';x.lineWidth=Math.max(2,50/z);
+x.strokeRect(cx-gap,cy-outer,gap*2,outer*2);x.restore();}
+// vortex spiral rings ahead
+if(inZones(VORTEX,S.dist+700)){for(let i=0;i<5;i++){const d=S.dist+300+i*260,z=(d-S.dist)/ZS;
+const[cx,cy,f]=proj(centerX(d),centerY(d),z);
+x.save();x.globalAlpha=.5*fog(z);x.strokeStyle='#c4b5fd';x.lineWidth=Math.max(2,44/z);
+x.beginPath();x.arc(cx,cy,(4+i*1.7)*f,S.t*3+i,S.t*3+i+4.2);x.stroke();x.restore();}}
+}
 function draw(){ham.style.display=(S.mode==='play'&&S.dist>=S.total)?'block':'none';const prog=Math.min(1,S.dist/S.total);
 x.save();if(S.shake)x.translate((Math.random()-.5)*S.shake,(Math.random()-.5)*S.shake);
-drawTunnel();drawStreaks();drawEgg();drawGates();
+drawTunnel();drawStreaks();drawEgg();drawGates();drawHazards();
 // entities far -> near
 const ents=[];
-for(const r of S.rivals){const z=(r.d-S.dist)/ZS;if(z>1.5&&z<52)ents.push({z,k:'r',o:r});}
-for(const e of S.enemies){const z=(e.d-S.dist)/ZS;if(z>1&&z<52)ents.push({z,k:'e',o:e});}
+for(const r of S.rivals){const z=(r.d-S.dist)/ZS;if(z>1.5&&z<62)ents.push({z,k:'r',o:r});}
+for(const e of S.enemies){const z=(e.d-S.dist)/ZS;if(z>1&&z<62)ents.push({z,k:'e',o:e});}
 ents.sort((a,b)=>b.z-a.z);
 for(const en of ents){if(en.k==='e')wbc3D(en.o);
-else{const r=en.o;cell3D(centerX(r.d)+r.ox,centerY(r.d)+r.oy,en.z,1.05,
+else{const r=en.o;cell3D(centerX(r.d)+r.ox,centerY(r.d)+r.oy,en.z,0.5,
 `hsl(${r.hue} 80% 72%)`,r.ph,false,.35+.65*fog(en.z));}}
 // shell-break particles
 for(const p of S.parts){const[sx,sy]=proj(centerX(S.total)+p.ox,centerY(S.total)+p.oy,p.z);
@@ -296,12 +365,16 @@ x.globalAlpha=Math.max(0,p.l);x.fillStyle='#fde68a';
 x.beginPath();x.arc(sx,sy,5,0,7);x.fill();}x.globalAlpha=1;
 // player: seen from behind/below, close to camera
 if(S.mode!=='win'&&!(S.inv>0&&Math.floor(S.t*12)%2)){
-const pz=6.2,pd=S.dist+pz*ZS;
-cell3D(centerX(pd)+S.px,centerY(pd)+S.py,pz,1.35,'#facc15',S.t*11,true);}
+const pz=8.5,pd=S.dist+pz*ZS;
+cell3D(centerX(pd)+S.px,centerY(pd)+S.py,pz,PLAYER_R,'#facc15',S.t*11,true);}
 // boost speed vignette
 if(S.fov>.15){const v=x.createRadialGradient(W/2,H/2,H*.32,W/2,H/2,H*.72);
 v.addColorStop(0,'rgba(0,0,0,0)');v.addColorStop(1,`rgba(255,190,60,${.28*S.fov})`);
 x.fillStyle=v;x.fillRect(0,0,W,H);}
+if(S.mode==='play'&&inZones(DARK,S.dist)){const dk=x.createRadialGradient(W/2,H/2,60,W/2,H/2,H*.62);
+dk.addColorStop(0,'rgba(0,0,10,.18)');dk.addColorStop(1,'rgba(0,0,10,.88)');
+x.fillStyle=dk;x.fillRect(0,0,W,H);}
+if(S.mode==='play'&&inZones(MUCUS,S.dist)){x.fillStyle='rgba(101,163,13,.13)';x.fillRect(0,0,W,H);}
 x.restore();
 // HUD
 if(S.mode!=='menu'){x.fillStyle='rgba(0,0,0,.66)';x.fillRect(0,0,W,86);
@@ -314,6 +387,8 @@ x.fillStyle='#fff';x.font='700 15px system-ui';x.fillText('🥚',452,34);
 x.fillStyle='rgba(255,255,255,.2)';x.fillRect(250,46,200,14);
 x.fillStyle=S.stam>25?'#22c55e':'#ef4444';x.fillRect(250,46,200*S.stam/100,14);
 x.fillStyle='#fff';x.fillText('BOOST',196,59);
+if(S.cond){x.textAlign='center';x.font='900 20px system-ui';x.lineWidth=6;x.strokeStyle='#000';
+x.strokeText(S.cond,W/2,116);x.fillStyle='#fde047';x.fillText(S.cond,W/2,116);x.textAlign='left';}
 if(S.msgT>0){x.textAlign='center';const parts=S.msg.split('|');
 x.font='900 34px system-ui';x.lineWidth=8;x.strokeStyle='#000';
 x.strokeText(parts[0],W/2,142);x.fillStyle='#fff';x.fillText(parts[0],W/2,142);
@@ -330,7 +405,7 @@ if(S.mode==='menu'){x.fillStyle='rgba(0,0,0,.55)';x.fillRect(0,0,W,H);x.textAlig
 x.fillStyle='#facc15';x.font='900 54px system-ui';x.fillText('SEL TERAKHIR',W/2,190);
 x.fillStyle='#fff';x.font='700 24px system-ui';x.fillText('Balapan 3D menuju telur!',W/2,240);
 x.font='600 21px system-ui';
-['🕹️ Joystick kiri untuk berenang','🚀 Tahan BOOST untuk ngebut','⚪ Hindari sel darah putih','🌊 Lawan arus & gerbang cincin','🥚 Tembus cangkang di akhir!']
+['🕹️ Joystick kiri, selmu kecil di rute raksasa','🚀 Tahan BOOST untuk ngebut','⚪ Sel darah putih, puing & gelembung','🌊 Arus, pusaran, lendir, zona gelap','🚪 Gerbang, percabangan & lorong sempit','🥚 Tembus cangkang di akhir!']
 .forEach((s,i)=>x.fillText(s,W/2,600+i*38));
 x.fillStyle='#f59e0b';x.beginPath();x.roundRect(W/2-130,820,260,64,32);x.fill();
 x.fillStyle='#431407';x.font='900 28px system-ui';x.fillText('▶  MULAI',W/2,862);}
